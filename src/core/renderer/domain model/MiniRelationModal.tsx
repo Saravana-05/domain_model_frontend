@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { plainDomainName } from "../../schema/casting";
 import ReactDOM from "react-dom";
 import StorageIcon        from "@mui/icons-material/Storage";
 import LinkOutlinedIcon   from "@mui/icons-material/LinkOutlined";
@@ -32,9 +33,9 @@ const [fields,       setFields]       = useState<MiniField[]>([]);
 const [isParentChild, setIsParentChild] = useState(false);
 
   const validFieldName = /^[a-zA-Z0-9][a-zA-Z0-9 _-]*$/.test(fieldName.trim());
-  const junctionName   = `${parentDomainName}_${domainName}`;
-  const parentIdField  = `${parentDomainName}Id`;
-  const relatedIdField = `${domainName}Id`;
+  const junctionName   = `${plainDomainName(parentDomainName)}_${plainDomainName(domainName)}`;
+  const parentIdField  = `${plainDomainName(parentDomainName)}Id`;
+  const relatedIdField = `${plainDomainName(domainName)}Id`;
 
   const MINI_FIELD_TYPES: FieldType[] = ["string", "number", "boolean", "date"];
   const TYPE_COLOR: Record<string, string> = {

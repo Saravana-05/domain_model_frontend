@@ -44,3 +44,10 @@ export function toCamelCase(raw: string): string {
   const pascal = toPascalCase(raw);
   return pascal.charAt(0).toLowerCase() + pascal.slice(1);
 }
+
+/** Drops the internal project suffix from a domain key: "Service__18" -> "Service",
+ *  "Output__18_Task__18" -> "Output_Task". Every project has its own Postgres schema, so
+ *  junction tables and their "...Id" columns are named after the plain domain names. */
+export function plainDomainName(name: string | null | undefined): string {
+  return String(name ?? "").replace(/__(?:\d+|np)(?:_\d+)?(?=_|Id$|$)/g, "");
+}
