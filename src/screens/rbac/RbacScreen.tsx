@@ -35,9 +35,9 @@ import { c, common, checkboxAccent } from "./rbacTheme";
 /**
  * One RBAC admin screen (replaces Roles / Resources / Role Permissions / User Roles).
  *
- *   Header      title + [Export] [Import]
- *   Roles tab        [Add Role]
- *   User Assignments [Create User] [Assign Role]
+ *   Header      title + [Project] [Export] [Import]
+ *   Roles tab        search + [Add Role]
+ *   User Assignments filter, search + [Create User] [Assign Role]
  *   Tabs        Role Permissions · User Assignments · Roles · Resources
  *   Permissions matrix: resources (collapsible) × roles, one Save button
  */
@@ -409,7 +409,21 @@ export function RbacScreen() {
             Manage what each role can do on every domain model, and which users hold which roles.
           </p>
         </div>
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end" }}>
+          <div style={s.projectPicker} title={projectId
+            ? `Roles, permissions and user assignments below belong only to “${projectName}”.`
+            : "Pick a project to manage its own roles and permissions."}>
+            <label htmlFor="rbac-project" style={s.projectLabel}>Project</label>
+            <select
+              id="rbac-project"
+              style={{ ...common.input, width: 220, height: 36 }}
+              value={projectId}
+              onChange={(e) => changeProject(e.target.value)}
+            >
+              <option value="">All projects (global roles)</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
           <button style={{ ...s.headerBtn, opacity: exporting ? 0.6 : 1 }} onClick={exportJson} disabled={exporting}>
             <FileDownloadOutlinedIcon sx={{ fontSize: 17 }} /> {exporting ? "Loading…" : "Export"}
           </button>
@@ -419,25 +433,6 @@ export function RbacScreen() {
             <FileUploadOutlinedIcon sx={{ fontSize: 17 }} /> Import
           </button>
         </div>
-      </div>
-
-      {/* Project scope */}
-      <div style={s.projectBar}>
-        <label htmlFor="rbac-project" style={s.projectLabel}>Project</label>
-        <select
-          id="rbac-project"
-          style={{ ...common.input, width: 280, height: 36 }}
-          value={projectId}
-          onChange={(e) => changeProject(e.target.value)}
-        >
-          <option value="">All projects (global roles)</option>
-          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <span style={s.projectHint}>
-          {projectId
-            ? `Roles, permissions and user assignments below belong only to “${projectName}”.`
-            : "Pick a project to manage its own roles and permissions."}
-        </span>
       </div>
 
       {error && <div style={common.error}>{error}</div>}
@@ -860,19 +855,6 @@ function PermissionsTab({
   );
 }
 
-/** Title + description on the left, the tab's primary action(s) on the right */
-function TabHeader({ title, subtitle, actions }: { title: string; subtitle: string; actions?: ReactNode }) {
-  return (
-    <div style={s.tabHeader}>
-      <div style={{ minWidth: 0 }}>
-        <div style={s.tabHeaderTitle}>{title}</div>
-        <div style={s.tabHeaderSub}>{subtitle}</div>
-      </div>
-      {actions && <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>{actions}</div>}
-    </div>
-  );
-}
-
 /** "Project › Module · table · backend" line under a resource name */
 function SourceTag({ src }: { src?: SchemaSource }) {
   if (!src)
@@ -949,33 +931,24 @@ function AssignmentsTab({
 
   return (
     <>
-      <TabHeader
-        title="User Assignments"
-        subtitle="See which roles each user holds, and change them."
-        actions={
-          <>
-            <button style={s.headerBtn} onClick={onCreateUser}>
-              <AddIcon sx={{ fontSize: 17 }} /> Create User
-            </button>
-            <button
-              className="page-header-btn page-header-btn--import"
-              style={{ opacity: roles.length ? 1 : 0.5 }}
-              disabled={roles.length === 0}
-              title={roles.length === 0 ? "Create a role first (Roles tab)" : undefined}
-              onClick={onAssign}
-            >
-              <PersonAddAltIcon sx={{ fontSize: 17 }} /> Assign Role
-            </button>
-          </>
-        }
-      />
-
       <div style={s.toolbar}>
-        <select style={{ ...common.input, width: "auto", minWidth: 160 }} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
+        <select style={{ ...common.input, width: "auto", minWidth: 160, height: 36 }} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
           <option value="all">All roles</option>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select>
         <SearchBox value={q} onChange={setQ} placeholder="Search by name or email…" />
+        <button style={s.headerBtn} onClick={onCreateUser}>
+          <AddIcon sx={{ fontSize: 17 }} /> Create User
+        </button>
+        <button
+          className="page-header-btn page-header-btn--import"
+          style={{ opacity: roles.length ? 1 : 0.5 }}
+          disabled={roles.length === 0}
+          title={roles.length === 0 ? "Create a role first (Roles tab)" : undefined}
+          onClick={onAssign}
+        >
+          <PersonAddAltIcon sx={{ fontSize: 17 }} /> Assign Role
+        </button>
       </div>
 
       {users.length === 0 ? (
@@ -1039,21 +1012,12 @@ function RolesTab({
 
   return (
     <>
-      <TabHeader
-        title="Roles"
-        subtitle="A role is a named group of permissions. Users are given roles, not individual permissions."
-        actions={
-          <button className="page-header-btn page-header-btn--import" onClick={onAdd}>
-            <AddIcon sx={{ fontSize: 17 }} /> Add Role
-          </button>
-        }
-      />
-
-      {roles.length > 0 && (
-        <div style={s.toolbar}>
-          <SearchBox value={q} onChange={setQ} placeholder="Search roles by name or description…" style={{ marginLeft: 0 }} />
-        </div>
-      )}
+      <div style={s.toolbar}>
+        <SearchBox value={q} onChange={setQ} placeholder="Search roles by name or description…" />
+        <button className="page-header-btn page-header-btn--import" onClick={onAdd}>
+          <AddIcon sx={{ fontSize: 17 }} /> Add Role
+        </button>
+      </div>
 
       {roles.length === 0 ? (
         <div style={{ ...common.empty, display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
@@ -1886,18 +1850,14 @@ const s: Record<string, CSSProperties> = {
   linkBtn:     { background: "none", border: "none", color: c.accentText, cursor: "pointer", fontWeight: 700, fontSize: "inherit", padding: 0, fontFamily: "inherit", textDecoration: "underline" },
 
   // tabs
-  projectBar:  { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16, padding: "10px 14px", borderRadius: 10, border: `1px solid ${c.border}` },
+  projectPicker:{ display: "flex", alignItems: "center", gap: 8 },
   projectLabel:{ fontSize: 12, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: c.textMuted },
   projectHint: { fontSize: 12.5, color: c.textMuted },
-  tabBar:      { display: "flex", gap: 4, marginBottom: 20, borderBottom: `1px solid ${c.border}`, overflowX: "hidden" },
+  tabBar:      { display: "flex", gap: 4, marginBottom: 20, borderBottom: `1px solid ${c.border}`, overflow: "visible", flexWrap: "wrap" },
   tab:         { padding: "10px 18px", border: "none", background: "transparent", cursor: "pointer", fontSize: 14, fontWeight: 600, color: c.textSub, borderBottom: "2px solid transparent", marginBottom: -1, borderRadius: "8px 8px 0 0", fontFamily: "inherit", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 8 },
   tabActive:   { color: "#fff", borderBottom: `2px solid ${c.accent}`, background: c.accentSoft },
   tabCount:    { fontSize: 11, fontWeight: 700, padding: "1px 8px", borderRadius: 20, background: "rgba(255,255,255,0.08)", color: c.textSub },
   tabCountWarn:{ background: c.amber.bg, color: c.amber.text },
-
-  tabHeader:      { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap", marginBottom: 16 },
-  tabHeaderTitle: { fontSize: 16, fontWeight: 700, color: c.text },
-  tabHeaderSub:   { fontSize: 13, color: c.textSub, marginTop: 3 },
 
   // matrix
   matrixWrap:  { ...common.card, overflow: "visible", minHeight: 240 },
