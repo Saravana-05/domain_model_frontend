@@ -19,10 +19,16 @@ import {
   apiListUsers,
   apiSetUserRoles,
   apiCreateUser,
+  apiListProjectRoles,
+  apiCreateProjectRole,
+  apiGetProjectRole,
+  apiDeleteProjectRole,
+  apiSetProjectRolePermissions,
 } from "../../core/api/rbacApi";
 import { apiListSchemas } from "../../core/api/datastoreApi";
 import { apiGetDomainAbac, apiSaveDomainAbac } from "../../core/api/abacapi";
-import { apiListProjects } from "../../core/api/projectApi";
+import { apiListProjects, apiListProjectUsers, apiSetProjectUserRoles, apiAddProjectUser } from "../../core/api/projectApi";
+import { plainDomainName } from "../../core/schema/casting";
 import { apiListAllModules } from "../../core/api/moduleApi";
 import { c, common, checkboxAccent } from "./rbacTheme";
 
@@ -155,6 +161,11 @@ export function RbacScreen() {
   const [schemaNames, setSchemaNames] = useState<string[]>([]);
   const [sources, setSources]   = useState<Record<string, SchemaSource>>({});
   const [grants, setGrants]       = useState<Grants>({});
+  // Project scope: "" = global roles (as before); otherwise the roles, permissions and
+  // user assignments of that ONE project (stored in the project's own schema).
+  const [projects, setProjects]   = useState<{ id: string; name: string }[]>([]);
+  const [projectId, setProjectId] = useState<string>("");
+  const [allUsers, setAllUsers]   = useState<User[]>([]);
   const [saved, setSaved]         = useState<Grants>({});
 
   const [loading, setLoading] = useState(true);
@@ -184,16 +195,18 @@ export function RbacScreen() {
 
   // ── Load everything ─────────────────────────────────────────────────────────
   const load = useCallback(async (opts: { silent?: boolean } = {}) => {
+    const pid = projectId;
     if (!opts.silent) setLoading(true);
     setError("");
     try {
-      const [rolesRes, resRes, usersRes, schemaRes, projRes, modRes] = await Promise.all([
-        apiListRoles(),
+      const [rolesRes, resRes, usersRes, schemaRes, projRes, modRes, allUsersRes] = await Promise.all([
+        pid ? apiListProjectRoles(pid) : apiListRoles(),
         apiListResources(),
-        apiListUsers().catch(() => ({ data: [] })),
+        (pid ? apiListProjectUsers(pid) : apiListUsers()).catch(() => ({ data: [] })),
         apiListSchemas(null).catch(() => ({ schemas: [] })),   // null = every project, not just the selected one
         apiListProjects().catch(() => ({ data: [] })),
         apiListAllModules().catch(() => ({ data: [] })),
+        pid ? apiListUsers().catch(() => ({ data: [] })) : Promise.resolve(null),
       ]);
 
       const roleList: Role[] = rolesRes.data ?? [];
@@ -206,7 +219,7 @@ export function RbacScreen() {
 
       const roleGrants = await Promise.all(
         roleList.map((r) =>
-          apiGetRole(r.id)
+          (pid ? apiGetProjectRole(pid, r.id) : apiGetRole(r.id))
             .then((res) => ({ id: r.id, perms: (res.data?.permissions ?? []).map((p: any) => p.id) as string[] }))
             .catch(() => ({ id: r.id, perms: [] as string[] }))
         )
@@ -225,6 +238,8 @@ export function RbacScreen() {
       setRoles(roleList);
       setResources(resList);
       setUsers(userList);
+      setAllUsers(((allUsersRes as any)?.data ?? []).map((u: any) => ({ ...u, roles: normalizeList<Role>(u.roles) })));
+      setProjects(((projRes as any).data ?? []).map((p: any) => ({ id: String(p.id), name: String(p.name) })));
       const schemaList: any[] = (schemaRes as any).schemas ?? [];
       const projName = new Map<string, string>(((projRes as any).data ?? []).map((p: any) => [String(p.id), p.name]));
       const modName  = new Map<string, string>(((modRes as any).data ?? []).map((m: any) => [String(m.id), m.name]));
@@ -248,7 +263,7 @@ export function RbacScreen() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [projectId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -306,7 +321,26 @@ export function RbacScreen() {
     });
   }, []);
 
-  const allPermIds = useMemo(() => resources.flatMap((r) => r.permissions.map((p) => p.id)), [resources]);
+  // With a project selected, only that project's domain models (and their permissions) are shown.
+  const visibleResources = useMemo(
+    () => !projectId ? resources
+      : resources.filter((r) => sources[r.name.toLowerCase()]?.projectId === projectId),
+    [resources, sources, projectId],
+  );
+  const visibleSchemaNames = useMemo(
+    () => !projectId ? schemaNames
+      : schemaNames.filter((n) => sources[n.toLowerCase()]?.projectId === projectId),
+    [schemaNames, sources, projectId],
+  );
+  const allPermIds = useMemo(() => visibleResources.flatMap((r) => r.permissions.map((p) => p.id)), [visibleResources]);
+  const projectName = projects.find((p) => p.id === projectId)?.name ?? "";
+
+  function changeProject(next: string) {
+    if (next === projectId) return;
+    if (dirtyRoles.length && !window.confirm("You have unsaved permission changes. Switch project and discard them?")) return;
+    setGrants({}); setSaved({}); setRoles([]); setUsers([]);
+    setProjectId(next);
+  }
   const dirtyRoles = useMemo(
     () => roles.filter((r) => !sameSet(grants[r.id], saved[r.id])),
     [roles, grants, saved]
@@ -316,10 +350,11 @@ export function RbacScreen() {
     if (!dirtyRoles.length) { flash("No changes to save."); return; }
     setSaving(true); setError("");
     try {
-      const valid = new Set(allPermIds);
+      const valid = new Set(resources.flatMap((r) => r.permissions.map((p) => p.id)));
       await Promise.all(
         dirtyRoles.map((r) =>
-          apiSetRolePermissions(r.id, [...(grants[r.id] ?? [])].filter((id) => valid.has(id)))
+          (projectId ? apiSetProjectRolePermissions(projectId, r.id, [...(grants[r.id] ?? [])].filter((id) => valid.has(id)))
+                     : apiSetRolePermissions(r.id, [...(grants[r.id] ?? [])].filter((id) => valid.has(id))))
         )
       );
       setSaved((prev) => {
@@ -376,7 +411,9 @@ export function RbacScreen() {
           <button style={{ ...s.headerBtn, opacity: exporting ? 0.6 : 1 }} onClick={exportJson} disabled={exporting}>
             <FileDownloadOutlinedIcon sx={{ fontSize: 17 }} /> {exporting ? "Loading…" : "Export"}
           </button>
-          <button style={s.headerBtn} onClick={() => setShowImport(true)}>
+          <button style={{ ...s.headerBtn, opacity: projectId ? 0.45 : 1 }} disabled={!!projectId}
+            title={projectId ? "Import works on global roles - choose “All projects”" : undefined}
+            onClick={() => setShowImport(true)}>
             <FileUploadOutlinedIcon sx={{ fontSize: 17 }} /> Import
           </button>
           <button style={s.headerBtn} onClick={() => setAssignFor({ open: true })}>
@@ -386,6 +423,25 @@ export function RbacScreen() {
             <AddIcon sx={{ fontSize: 17 }} /> Add Role
           </button>
         </div>
+      </div>
+
+      {/* Project scope */}
+      <div style={s.projectBar}>
+        <label htmlFor="rbac-project" style={s.projectLabel}>Project</label>
+        <select
+          id="rbac-project"
+          style={{ ...common.input, width: 280, height: 36 }}
+          value={projectId}
+          onChange={(e) => changeProject(e.target.value)}
+        >
+          <option value="">All projects (global roles)</option>
+          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        <span style={s.projectHint}>
+          {projectId
+            ? `Roles, permissions and user assignments below belong only to “${projectName}”.`
+            : "Pick a project to manage its own roles and permissions."}
+        </span>
       </div>
 
       {error && <div style={common.error}>{error}</div>}
@@ -411,11 +467,11 @@ export function RbacScreen() {
       {tab === "permissions" && (
         <PermissionsTab
           roles={roles}
-          resources={resources}
+          resources={visibleResources}
           grants={grants}
           allPermIds={allPermIds}
           sources={sources}
-          schemaNames={schemaNames}
+          schemaNames={visibleSchemaNames}
           syncing={syncing}
           dirtyCount={dirtyRoles.length}
           saving={saving}
@@ -438,6 +494,7 @@ export function RbacScreen() {
 
       {tab === "roles" && (
         <RolesTab
+          projectId={projectId}
           roles={roles}
           onAdd={() => setShowAddRole(true)}
           onChanged={() => load({ silent: true })}
@@ -448,8 +505,8 @@ export function RbacScreen() {
 
       {tab === "resources" && (
         <ResourcesTab
-          resources={resources}
-          schemaNames={schemaNames}
+          resources={visibleResources}
+          schemaNames={visibleSchemaNames}
           sources={sources}
           syncing={syncing}
           onSync={syncSchemas}
@@ -462,6 +519,7 @@ export function RbacScreen() {
       {/* Modals */}
       {showAddRole && (
         <AddRoleModal
+          projectId={projectId}
           existing={roles.map((r) => r.name.toLowerCase())}
           onClose={() => setShowAddRole(false)}
           onCreated={async () => { setShowAddRole(false); flash("Role created"); await load({ silent: true }); }}
@@ -469,7 +527,9 @@ export function RbacScreen() {
       )}
       {assignFor.open && (
         <AssignRoleModal
-          users={users}
+          projectId={projectId}
+          memberIds={new Set(users.map((u) => u.user_id))}
+          users={projectId ? allUsers : users}
           roles={roles}
           initialUserId={assignFor.userId}
           onClose={() => setAssignFor({ open: false })}
@@ -490,6 +550,7 @@ export function RbacScreen() {
       )}
       {showCreateUser && (
         <CreateUserModal
+          projectId={projectId}
           onClose={() => setShowCreateUser(false)}
           onCreated={async () => { setShowCreateUser(false); flash("User created"); await load({ silent: true }); }}
         />
@@ -596,7 +657,7 @@ function PermissionsTab({
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <span style={s.caret}>{open ? "▼" : "▶"}</span>
                     <div style={{ minWidth: 0 }}>
-                      <span style={s.resName}>{res.name}</span>
+                      <span style={s.resName} title={res.name}>{plainDomainName(res.name)}</span>
                       <SourceTag src={row.orphan ? undefined : sources[res.name.toLowerCase()]} />
                     </div>
                   </div>
@@ -686,7 +747,7 @@ function PermissionsTab({
                       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                         <span style={s.caret}>{open ? "▼" : "▶"}</span>
                         <div style={{ minWidth: 0 }}>
-                          <span style={s.resName}>{res.name}</span>
+                          <span style={s.resName} title={res.name}>{plainDomainName(res.name)}</span>
                           <SourceTag src={sources[res.name.toLowerCase()]} />
                         </div>
                       </div>
@@ -810,7 +871,7 @@ function SourceTag({ src }: { src?: SchemaSource }) {
     <div style={s.sourceLine} title={`Datastore table: ${src.table}`}>
       {path && <span>{path}</span>}
       {path && <span style={{ opacity: 0.5 }}> · </span>}
-      <span>table <code style={s.sourceCode}>{src.table}</code></span>
+      <span>table <code style={s.sourceCode}>{plainDomainName(src.table)}</code></span>
       {src.backend && <span style={s.sourceBackend}>{src.backend}</span>}
     </div>
   );
@@ -925,8 +986,8 @@ function AssignmentsTab({
 // TAB 3 — Roles (list + delete)
 // ════════════════════════════════════════════════════════════════════════════
 function RolesTab({
-  roles, onAdd, onChanged, onError, onFlash,
-}: { roles: Role[]; onAdd: () => void; onChanged: () => void; onError: (m: string) => void; onFlash: (m: string) => void }) {
+  projectId, roles, onAdd, onChanged, onError, onFlash,
+}: { projectId: string; roles: Role[]; onAdd: () => void; onChanged: () => void; onError: (m: string) => void; onFlash: (m: string) => void }) {
   const [confirm, setConfirm] = useState<Role | null>(null);
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
@@ -936,7 +997,7 @@ function RolesTab({
     if (!confirm) return;
     setBusy(true);
     try {
-      await apiDeleteRole(confirm.id);
+      await (projectId ? apiDeleteProjectRole(projectId, confirm.id) : apiDeleteRole(confirm.id));
       onFlash(`Role "${confirm.name}" deleted`);
       setConfirm(null);
       onChanged();
@@ -1251,7 +1312,7 @@ const PRESET_ROLES = [
   { name: "Viewer",  description: "Read-only access" },
 ];
 
-function AddRoleModal({ existing, onClose, onCreated }: { existing: string[]; onClose: () => void; onCreated: () => void }) {
+function AddRoleModal({ projectId, existing, onClose, onCreated }: { projectId: string; existing: string[]; onClose: () => void; onCreated: () => void }) {
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1264,7 +1325,7 @@ function AddRoleModal({ existing, onClose, onCreated }: { existing: string[]; on
     if (d.length > 200) return setErr("Description must be under 200 characters");
     if (existing.includes(v.toLowerCase())) return setErr("A role with this name already exists");
     setBusy(true); setErr("");
-    try { await apiCreateRole(v, d.trim() || undefined); onCreated(); }
+    try { await (projectId ? apiCreateProjectRole(projectId, v, d.trim() || undefined) : apiCreateRole(v, d.trim() || undefined)); onCreated(); }
     catch (e: any) { setErr(e.message); setBusy(false); }
   }
 
@@ -1297,8 +1358,8 @@ function AddRoleModal({ existing, onClose, onCreated }: { existing: string[]; on
   );
 }
 
-function AssignRoleModal({ users, roles, initialUserId, onClose, onSaved }: {
-  users: User[]; roles: Role[]; initialUserId?: string; onClose: () => void; onSaved: () => void;
+function AssignRoleModal({ projectId, memberIds, users, roles, initialUserId, onClose, onSaved }: {
+  projectId: string; memberIds: Set<string>; users: User[]; roles: Role[]; initialUserId?: string; onClose: () => void; onSaved: () => void;
 }) {
   const [userId, setUserId] = useState(initialUserId ?? "");
   const [picked, setPicked] = useState<Set<string>>(
@@ -1318,7 +1379,12 @@ function AssignRoleModal({ users, roles, initialUserId, onClose, onSaved }: {
   async function save() {
     if (!userId) return setErr("Please select a user");
     setBusy(true); setErr("");
-    try { await apiSetUserRoles(userId, [...picked]); onSaved(); }
+    try {
+      if (!projectId) await apiSetUserRoles(userId, [...picked]);
+      else if (memberIds.has(userId)) await apiSetProjectUserRoles(projectId, userId, [...picked]);
+      else await apiAddProjectUser(projectId, { user_id: userId, role_ids: [...picked] });   // not in the project yet: add + assign
+      onSaved();
+    }
     catch (e: any) { setErr(e.message); setBusy(false); }
   }
 
@@ -1356,7 +1422,7 @@ function AssignRoleModal({ users, roles, initialUserId, onClose, onSaved }: {
   );
 }
 
-function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+function CreateUserModal({ projectId, onClose, onCreated }: { projectId: string; onClose: () => void; onCreated: () => void }) {
   const [form, setForm] = useState({ user_name: "", email: "", password: "", is_superuser: false });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -1364,7 +1430,11 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
   async function submit() {
     if (!form.user_name || !form.email || !form.password) return setErr("All fields are required");
     setBusy(true); setErr("");
-    try { await apiCreateUser(form); onCreated(); }
+    try {
+      if (projectId) await apiAddProjectUser(projectId, { new_user: { user_name: form.user_name, email: form.email, password: form.password } });
+      else await apiCreateUser(form);
+      onCreated();
+    }
     catch (e: any) { setErr(e.message); setBusy(false); }
   }
 
@@ -1377,10 +1447,10 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
       <input style={common.input} type="email" placeholder="john@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
       <label style={common.label}>Password</label>
       <input style={common.input} type="password" placeholder="Min 8 chars, 1 uppercase, 1 number, 1 special" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-      <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13, color: c.textSub, marginTop: 4 }}>
+      {!projectId && <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13, color: c.textSub, marginTop: 4 }}>
         <input type="checkbox" style={checkboxAccent} checked={form.is_superuser} onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })} />
         <span>Make this user a <strong style={{ color: c.text }}>Product Admin</strong> (bypasses all permission checks)</span>
-      </label>
+      </label>}
       <div style={s.modalActions}>
         <button style={common.btnGhost} onClick={onClose} disabled={busy}>Cancel</button>
         <button className="page-header-btn page-header-btn--import" style={{ opacity: busy ? 0.6 : 1 }} onClick={submit} disabled={busy}>
@@ -1768,6 +1838,9 @@ const s: Record<string, CSSProperties> = {
   linkBtn:     { background: "none", border: "none", color: c.accentText, cursor: "pointer", fontWeight: 700, fontSize: "inherit", padding: 0, fontFamily: "inherit", textDecoration: "underline" },
 
   // tabs
+  projectBar:  { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 16, padding: "10px 14px", borderRadius: 10, border: `1px solid ${c.border}` },
+  projectLabel:{ fontSize: 12, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: c.textMuted },
+  projectHint: { fontSize: 12.5, color: c.textMuted },
   tabBar:      { display: "flex", gap: 4, marginBottom: 20, borderBottom: `1px solid ${c.border}`, overflowX: "hidden" },
   tab:         { padding: "10px 18px", border: "none", background: "transparent", cursor: "pointer", fontSize: 14, fontWeight: 600, color: c.textSub, borderBottom: "2px solid transparent", marginBottom: -1, borderRadius: "8px 8px 0 0", fontFamily: "inherit", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 8 },
   tabActive:   { color: "#fff", borderBottom: `2px solid ${c.accent}`, background: c.accentSoft },

@@ -92,6 +92,34 @@ export async function apiSetRolePermissions(roleId: string, permissionIds: strin
   });
 }
 
+// ── Project roles (each project has its OWN roles + role permissions) ─────────
+
+export async function apiListProjectRoles(projectId: string) {
+  return apiFetch(`/projects/${projectId}/roles`);
+}
+
+export async function apiCreateProjectRole(projectId: string, name: string, description?: string) {
+  return apiFetch(`/projects/${projectId}/roles`, {
+    method: "POST",
+    body: JSON.stringify({ name, description }),
+  });
+}
+
+export async function apiGetProjectRole(projectId: string, roleId: string) {
+  return apiFetch(`/projects/${projectId}/roles/${roleId}`);
+}
+
+export async function apiDeleteProjectRole(projectId: string, roleId: string) {
+  return apiFetch(`/projects/${projectId}/roles/${roleId}`, { method: "DELETE" });
+}
+
+export async function apiSetProjectRolePermissions(projectId: string, roleId: string, permissionIds: string[]) {
+  return apiFetch(`/projects/${projectId}/roles/${roleId}/permissions`, {
+    method: "PUT",
+    body: JSON.stringify({ permission_ids: permissionIds }),
+  });
+}
+
 // ── Users ─────────────────────────────────────────────────────────────────────
 
 export async function apiListUsers() {
