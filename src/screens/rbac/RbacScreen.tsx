@@ -35,7 +35,9 @@ import { c, common, checkboxAccent } from "./rbacTheme";
 /**
  * One RBAC admin screen (replaces Roles / Resources / Role Permissions / User Roles).
  *
- *   Header      title + [Assign Role] [Add Role]
+ *   Header      title + [Export] [Import]
+ *   Roles tab        [Add Role]
+ *   User Assignments [Create User] [Assign Role]
  *   Tabs        Role Permissions · User Assignments · Roles · Resources
  *   Permissions matrix: resources (collapsible) × roles, one Save button
  */
@@ -416,12 +418,6 @@ export function RbacScreen() {
             onClick={() => setShowImport(true)}>
             <FileUploadOutlinedIcon sx={{ fontSize: 17 }} /> Import
           </button>
-          <button style={s.headerBtn} onClick={() => setAssignFor({ open: true })}>
-            <PersonAddAltIcon sx={{ fontSize: 17 }} /> Assign Role
-          </button>
-          <button className="page-header-btn page-header-btn--import" onClick={() => setShowAddRole(true)}>
-            <AddIcon sx={{ fontSize: 17 }} /> Add Role
-          </button>
         </div>
       </div>
 
@@ -488,6 +484,7 @@ export function RbacScreen() {
           users={users}
           roles={roles}
           onEdit={(userId) => setAssignFor({ open: true, userId })}
+          onAssign={() => setAssignFor({ open: true })}
           onCreateUser={() => setShowCreateUser(true)}
         />
       )}
@@ -605,7 +602,8 @@ function PermissionsTab({
   if (roles.length === 0)
     return (
       <div style={common.empty}>
-        No roles yet. Use <strong style={{ color: c.text }}>Add Role</strong> above to create one.
+        No roles yet. Go to the <button style={s.linkBtn} onClick={() => goTo("roles")}>Roles tab</button> and click{" "}
+        <strong style={{ color: c.text }}>Add Role</strong> to create one.
       </div>
     );
   if (allRows.length === 0)
@@ -862,6 +860,19 @@ function PermissionsTab({
   );
 }
 
+/** Title + description on the left, the tab's primary action(s) on the right */
+function TabHeader({ title, subtitle, actions }: { title: string; subtitle: string; actions?: ReactNode }) {
+  return (
+    <div style={s.tabHeader}>
+      <div style={{ minWidth: 0 }}>
+        <div style={s.tabHeaderTitle}>{title}</div>
+        <div style={s.tabHeaderSub}>{subtitle}</div>
+      </div>
+      {actions && <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>{actions}</div>}
+    </div>
+  );
+}
+
 /** "Project › Module · table · backend" line under a resource name */
 function SourceTag({ src }: { src?: SchemaSource }) {
   if (!src)
@@ -926,8 +937,8 @@ function Box({ checked, onClick, size = 20 }: { checked: boolean; onClick: () =>
 // TAB 2 — User assignments
 // ════════════════════════════════════════════════════════════════════════════
 function AssignmentsTab({
-  users, roles, onEdit, onCreateUser,
-}: { users: User[]; roles: Role[]; onEdit: (userId: string) => void; onCreateUser: () => void }) {
+  users, roles, onEdit, onAssign, onCreateUser,
+}: { users: User[]; roles: Role[]; onEdit: (userId: string) => void; onAssign: () => void; onCreateUser: () => void }) {
   const [q, setQ] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
 
@@ -938,19 +949,40 @@ function AssignmentsTab({
 
   return (
     <>
+      <TabHeader
+        title="User Assignments"
+        subtitle="See which roles each user holds, and change them."
+        actions={
+          <>
+            <button style={s.headerBtn} onClick={onCreateUser}>
+              <AddIcon sx={{ fontSize: 17 }} /> Create User
+            </button>
+            <button
+              className="page-header-btn page-header-btn--import"
+              style={{ opacity: roles.length ? 1 : 0.5 }}
+              disabled={roles.length === 0}
+              title={roles.length === 0 ? "Create a role first (Roles tab)" : undefined}
+              onClick={onAssign}
+            >
+              <PersonAddAltIcon sx={{ fontSize: 17 }} /> Assign Role
+            </button>
+          </>
+        }
+      />
+
       <div style={s.toolbar}>
         <select style={{ ...common.input, width: "auto", minWidth: 160 }} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
           <option value="all">All roles</option>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select>
-        <button style={s.headerBtn} onClick={onCreateUser}>
-          <AddIcon sx={{ fontSize: 17 }} /> Create User
-        </button>
         <SearchBox value={q} onChange={setQ} placeholder="Search by name or email…" />
       </div>
 
       {users.length === 0 ? (
-        <div style={common.empty}>No users yet. Click <strong style={{ color: c.text }}>Create User</strong> to add the first one.</div>
+        <div style={common.empty}>
+          No users yet. Click <strong style={{ color: c.text }}>Create User</strong> to add the first one,
+          then use <strong style={{ color: c.text }}>Assign Role</strong> to give them access.
+        </div>
       ) : (
         <div style={common.card}>
           <div style={{ ...s.tHead, gridTemplateColumns: "2fr 3fr 90px" }}>
@@ -972,7 +1004,7 @@ function AssignmentsTab({
                   : u.roles.map((r) => <span key={r.id} style={s.rolePill}>{r.name}</span>)}
               </div>
               <div style={{ textAlign: "right" }}>
-                <button style={common.btnGhost} onClick={() => onEdit(u.user_id)}>Edit</button>
+                <button style={common.btnGhost} onClick={() => onEdit(u.user_id)}>{u.roles.length ? "Edit" : "Assign"}</button>
               </div>
             </div>
           ))}
@@ -1007,13 +1039,29 @@ function RolesTab({
 
   return (
     <>
-      <div style={s.toolbar}>
-        <button style={s.headerBtn} onClick={onAdd}><AddIcon sx={{ fontSize: 17 }} /> Add Role</button>
-        <SearchBox value={q} onChange={setQ} placeholder="Search roles by name or description…" />
-      </div>
+      <TabHeader
+        title="Roles"
+        subtitle="A role is a named group of permissions. Users are given roles, not individual permissions."
+        actions={
+          <button className="page-header-btn page-header-btn--import" onClick={onAdd}>
+            <AddIcon sx={{ fontSize: 17 }} /> Add Role
+          </button>
+        }
+      />
+
+      {roles.length > 0 && (
+        <div style={s.toolbar}>
+          <SearchBox value={q} onChange={setQ} placeholder="Search roles by name or description…" style={{ marginLeft: 0 }} />
+        </div>
+      )}
 
       {roles.length === 0 ? (
-        <div style={common.empty}>No roles created yet.</div>
+        <div style={{ ...common.empty, display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+          <span>No roles created yet.</span>
+          <button className="page-header-btn page-header-btn--import" onClick={onAdd}>
+            <AddIcon sx={{ fontSize: 17 }} /> Create your first role
+          </button>
+        </div>
       ) : (
         <div style={common.card}>
           <div style={{ ...s.tHead, gridTemplateColumns: "40px 2fr 4fr 90px" }}>
@@ -1846,6 +1894,10 @@ const s: Record<string, CSSProperties> = {
   tabActive:   { color: "#fff", borderBottom: `2px solid ${c.accent}`, background: c.accentSoft },
   tabCount:    { fontSize: 11, fontWeight: 700, padding: "1px 8px", borderRadius: 20, background: "rgba(255,255,255,0.08)", color: c.textSub },
   tabCountWarn:{ background: c.amber.bg, color: c.amber.text },
+
+  tabHeader:      { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap", marginBottom: 16 },
+  tabHeaderTitle: { fontSize: 16, fontWeight: 700, color: c.text },
+  tabHeaderSub:   { fontSize: 13, color: c.textSub, marginTop: 3 },
 
   // matrix
   matrixWrap:  { ...common.card, overflow: "visible", minHeight: 240 },
