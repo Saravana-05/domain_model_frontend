@@ -167,7 +167,6 @@ export function RbacScreen() {
   // user assignments of that ONE project (stored in the project's own schema).
   const [projects, setProjects]   = useState<{ id: string; name: string }[]>([]);
   const [projectId, setProjectId] = useState<string>("");
-  const [allUsers, setAllUsers]   = useState<User[]>([]);
   const [saved, setSaved]         = useState<Grants>({});
 
   const [loading, setLoading] = useState(true);
@@ -201,14 +200,13 @@ export function RbacScreen() {
     if (!opts.silent) setLoading(true);
     setError("");
     try {
-      const [rolesRes, resRes, usersRes, schemaRes, projRes, modRes, allUsersRes] = await Promise.all([
+      const [rolesRes, resRes, usersRes, schemaRes, projRes, modRes] = await Promise.all([
         pid ? apiListProjectRoles(pid) : apiListRoles(),
         apiListResources(),
         (pid ? apiListProjectUsers(pid) : apiListUsers()).catch(() => ({ data: [] })),
         apiListSchemas(null).catch(() => ({ schemas: [] })),   // null = every project, not just the selected one
         apiListProjects().catch(() => ({ data: [] })),
         apiListAllModules().catch(() => ({ data: [] })),
-        pid ? apiListUsers().catch(() => ({ data: [] })) : Promise.resolve(null),
       ]);
 
       const roleList: Role[] = rolesRes.data ?? [];
@@ -240,7 +238,6 @@ export function RbacScreen() {
       setRoles(roleList);
       setResources(resList);
       setUsers(userList);
-      setAllUsers(((allUsersRes as any)?.data ?? []).map((u: any) => ({ ...u, roles: normalizeList<Role>(u.roles) })));
       setProjects(((projRes as any).data ?? []).map((p: any) => ({ id: String(p.id), name: String(p.name) })));
       const schemaList: any[] = (schemaRes as any).schemas ?? [];
       const projName = new Map<string, string>(((projRes as any).data ?? []).map((p: any) => [String(p.id), p.name]));
@@ -521,7 +518,7 @@ export function RbacScreen() {
         <AssignRoleModal
           projectId={projectId}
           memberIds={new Set(users.map((u) => u.user_id))}
-          users={projectId ? allUsers : users}
+          users={users}
           roles={roles}
           initialUserId={assignFor.userId}
           onClose={() => setAssignFor({ open: false })}
@@ -1405,7 +1402,7 @@ function AssignRoleModal({ projectId, memberIds, users, roles, initialUserId, on
       {err && <div style={common.error}>{err}</div>}
       <label style={common.label}>User</label>
       <select style={common.input} value={userId} onChange={(e) => pickUser(e.target.value)}>
-        <option value="">Select a user…</option>
+        <option value="">{users.length ? "Select a user…" : "No users in this project yet"}</option>
         {users.map((u) => <option key={u.user_id} value={u.user_id}>{u.user_name || u.email} — {u.email}</option>)}
       </select>
       <label style={{ ...common.label, marginTop: 6 }}>Roles</label>
