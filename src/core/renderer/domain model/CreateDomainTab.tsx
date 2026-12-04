@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import { plainDomainName } from "../../schema/casting";
 import AddCircleOutlinedIcon   from "@mui/icons-material/AddCircleOutlined";
 import StorageIcon             from "@mui/icons-material/Storage";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
@@ -229,7 +230,7 @@ export function CreateDomainTab({ onAdd, registry = {}, domainNames = [], onQuic
       .filter(([, d]) => d.isPartOf !== "fk" && d.relationKind !== "integral")
       .flatMap(([, d]) =>
         Array.from(new Set(d.relatedDomains?.length ? d.relatedDomains : [d.relatedDomain])).map((related) => (
-          { parent: domainName, related, junctionName: `${domainName}_${related}` }
+          { parent: domainName, related, junctionName: `${plainDomainName(domainName)}_${plainDomainName(related)}` }
         )),
       );
   }, [fields, domainName, validName]);
@@ -433,7 +434,7 @@ export function CreateDomainTab({ onAdd, registry = {}, domainNames = [], onQuic
         // merged safely into its existing fields. THIS domain gets a
         // display-only marker (typed name preserved), not a real column.
         if (d.relationKind === "integral") {
-          const parentIdField = `${name}Id`;
+          const parentIdField = `${plainDomainName(name)}Id`;
           upsertRelatedDomain(d.relatedDomain, { [parentIdField]: { type: "string", relationKind: "integral", cardinality: (d.cardinality as any) || undefined } });
 
           domainFields[n] = { type: "relation", relatedDomain: d.relatedDomain, relationKind: "integral", cardinality: (d.cardinality as any) || undefined, isMarkerOnly: true } as any;
@@ -450,13 +451,13 @@ export function CreateDomainTab({ onAdd, registry = {}, domainNames = [], onQuic
         // its own junction table.
         const linkedTargets = Array.from(new Set(d.relatedDomains?.length ? d.relatedDomains : [d.relatedDomain]));
         for (const target of linkedTargets) {
-          const junctionName = `${name}_${target}`;
+          const junctionName = `${plainDomainName(name)}_${plainDomainName(target)}`;
           if (!junctionDomains.find((j) => j.name === junctionName)) {
             junctionDomains.push({
               name: junctionName,
               fields: {
-                [`${name}Id`]:   { type: "string" },
-                [`${target}Id`]: d.cardinality ? { type: "string", cardinality: d.cardinality as any } : { type: "string" },
+                [`${plainDomainName(name)}Id`]:   { type: "string" },
+                [`${plainDomainName(target)}Id`]: d.cardinality ? { type: "string", cardinality: d.cardinality as any } : { type: "string" },
               },
             });
           }
@@ -1086,7 +1087,7 @@ export function CreateDomainTab({ onAdd, registry = {}, domainNames = [], onQuic
                   <tbody>
                     {Object.entries(fields).map(([name, d]) => {
                       const isRelation = d.type === "relation" && d.relatedDomain && !d.relatedDomain.startsWith("__new__:");
-                      const parentIdField = `${domainName}Id`;
+                      const parentIdField = `${plainDomainName(domainName)}Id`;
                       return (
                         <React.Fragment key={name}>
                           <tr>
@@ -1133,7 +1134,7 @@ export function CreateDomainTab({ onAdd, registry = {}, domainNames = [], onQuic
 
                           {isRelation && expandedFields[name] && (() => {
                             const relatedExists = domainNames.includes(d.relatedDomain);
-                            const fkFieldName = relatedExists ? `${d.relatedDomain}Id` : parentIdField;
+                            const fkFieldName = relatedExists ? `${plainDomainName(d.relatedDomain)}Id` : parentIdField;
                             return (
                             <tr>
                               <td colSpan={6} style={{ padding: "0 0 0 24px", background: "var(--color-background-secondary)" }}>
@@ -1281,8 +1282,8 @@ export function CreateDomainTab({ onAdd, registry = {}, domainNames = [], onQuic
                   key={junctionName}
                   title={<>Junction table — save as <code>src/domains/{junctionName}.domain.ts</code></>}
                   code={genDomainFile(junctionName, {
-                    [`${parent}Id`]:  { type: "string" },
-                    [`${related}Id`]: { type: "string" },
+                    [`${plainDomainName(parent)}Id`]:  { type: "string" },
+                    [`${plainDomainName(related)}Id`]: { type: "string" },
                   })}
                 />
               ))}

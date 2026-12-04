@@ -6,9 +6,9 @@ import ExpandMoreIcon        from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon        from "@mui/icons-material/ExpandLess";
 import type { AllSchemas, DomainDefinition } from "../../schema/types";
 import type { BackendCreateResponse } from "../../api/datastoreApi";
-import { toPascalCase, toCamelCase } from "../../schema/casting";
+import { toPascalCase, toCamelCase, plainDomainName } from "../../schema/casting";
 
-export { toPascalCase, toCamelCase };
+export { toPascalCase, toCamelCase, plainDomainName };
 
 export function dbLocation(res: BackendCreateResponse): string {
   if (res.db_backend === "postgresql" || res.pg_host) {
@@ -39,9 +39,12 @@ export function buildJunctionDomain(
   /** Owns / Uses label — stored on the owning FK column, metadata only. */
   linkMode?: "owns" | "uses",
 ): DomainDefinition {
-  const junctionName = `${parentDomainName}_${relatedDomainName}`;
-  const parentIdField  = `${parentDomainName}Id`;
-  const relatedIdField = `${relatedDomainName}Id`;
+  // Plain names only (no "__<projectId>" key suffix) - the project's own schema already isolates it.
+  const parentPlain    = plainDomainName(parentDomainName);
+  const relatedPlain   = plainDomainName(relatedDomainName);
+  const junctionName   = `${parentPlain}_${relatedPlain}`;
+  const parentIdField  = `${parentPlain}Id`;
+  const relatedIdField = `${relatedPlain}Id`;
   return {
     name: junctionName,
     fields: {

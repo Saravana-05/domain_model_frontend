@@ -31,7 +31,7 @@ import {
 } from "../../api/datastoreApi";
 
 import { type ExtraSchemaState, EMPTY_EXTRA, mergeAll } from "./mergeSchemas";
-import { dbLocation, buildJunctionDomain, primaryLabel, LANG_ORDER, type JunctionResult } from "./helpers";
+import { dbLocation, buildJunctionDomain, primaryLabel, LANG_ORDER, plainDomainName, type JunctionResult } from "./helpers";
 import { DomainModelTab } from "./DomainModelTab";
 import { UIConfigTab } from "./UIConfigTab";
 import { ValidationsTab } from "./ValidationsTab";
@@ -750,22 +750,31 @@ async function ensureJunctionDomain(
   cardinality?: string,
   linkMode?: "owns" | "uses",
 ): Promise<JunctionResult> {
-  const pairKey = [parentDomainName, relatedDomainName].sort().join("__");
-  const junctionName = `${parentDomainName}_${relatedDomainName}`;
+  const parentPlain  = plainDomainName(parentDomainName);
+  const relatedPlain = plainDomainName(relatedDomainName);
+  const pairKey = [parentPlain, relatedPlain].sort().join("__");
+  const junctionName = `${parentPlain}_${relatedPlain}`;
   if (extra.junctionPairs.has(pairKey)) {
-    await syncJunctionLinkMode(junctionName, `${parentDomainName}Id`, linkMode, dbBackend);
+    await syncJunctionLinkMode(junctionName, `${parentPlain}Id`, linkMode, dbBackend);
     return { name: junctionName, status: "skipped" }; // ✅ deduplicate
   }
 
   // The same pair may already exist under the reverse name (B_A when we'd
-  // create A_B) — e.g. after a reload, when junctionPairs is empty again.
-  // Only treat it as that junction if it is exactly the two FK columns.
-  const reverseName   = `${relatedDomainName}_${parentDomainName}`;
-  const reverseFields = Object.keys(liveSchemas.domains[reverseName]?.fields ?? {}).sort().join(",");
-  const expectedPair  = [`${parentDomainName}Id`, `${relatedDomainName}Id`].sort().join(",");
-  if (reverseFields && reverseFields === expectedPair) {
-    await syncJunctionLinkMode(reverseName, `${parentDomainName}Id`, linkMode, dbBackend);
-    return { name: reverseName, status: "exists", message: `"${reverseName}" already links these two domains` };
+  // create A_B) - e.g. after a reload, when junctionPairs is empty again - or
+  // under an older, suffixed name ("Output_Service__18"). Only treat it as that
+  // junction if it is exactly the two FK columns (plain or old suffixed form).
+  const norm = (ids: string[]) => ids.map((x) => plainDomainName(x)).sort().join(",");
+  const expectedPair = norm([`${parentPlain}Id`, `${relatedPlain}Id`]);
+  const candidates = Array.from(new Set([
+    junctionName, `${relatedPlain}_${parentPlain}`,
+    `${parentDomainName}_${relatedDomainName}`, `${relatedDomainName}_${parentDomainName}`,
+  ]));
+  for (const cand of candidates) {
+    const flds = Object.keys(liveSchemas.domains[cand]?.fields ?? {});
+    if (flds.length && norm(flds) === expectedPair) {
+      await syncJunctionLinkMode(cand, flds.find((f) => plainDomainName(f) === `${parentPlain}Id`) ?? `${parentPlain}Id`, linkMode, dbBackend);
+      return { name: cand, status: "exists", message: `"${cand}" already links these two domains` };
+    }
   }
 
   const jd = buildJunctionDomain(parentDomainName, relatedDomainName, cardinality, linkMode);
